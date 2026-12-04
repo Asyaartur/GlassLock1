@@ -107,7 +107,7 @@ class GlassKeypadView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        Bitmap b = GlassBackdrop.get(getContext());
+        Bitmap b = GlassBackdrop.detail(getContext());
         bgShader = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         for (int i = 0; i < 11; i++) {
             RuntimeShader rs = new RuntimeShader(AGSL);
@@ -145,7 +145,7 @@ class GlassKeypadView extends View {
     protected void onDraw(Canvas canvas) {
         if (bgShader == null) return;
         layoutGrid();
-        updateBackdropMatrix(GlassBackdrop.get(getContext()));
+        updateBackdropMatrix(GlassBackdrop.detail(getContext()));
 
         // spring animation: slight overshoot gives the "liquid" feel
         boolean moving = false;

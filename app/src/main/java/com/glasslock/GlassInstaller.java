@@ -88,6 +88,8 @@ final class GlassInstaller {
         int firstIdx = lca.getChildCount();
         for (View r : rows) firstIdx = Math.min(firstIdx, lca.indexOfChild(r));
 
+        installBackdrop(root);
+
         // 5) the keypad
         final PinState st = new PinState();
         st.pinLen = pinLength(root.getContext());
@@ -142,6 +144,25 @@ final class GlassInstaller {
         });
         UI.post(poll);
         XposedBridge.log("GlassLock: glass keypad installed (" + keys.size() + " keys, " + rows.size() + " rows)");
+    }
+
+    /** Draws the blurred lockscreen wallpaper behind the keypad (the bouncer host view). */
+    private static void installBackdrop(ViewGroup root) {
+        String[] names = {"KeyguardSecurityContainer", "KeyguardHostView", "BouncerContainer"};
+        for (String want : names) {
+            ViewParent p = root.getParent();
+            while (p instanceof View) {
+                View v = (View) p;
+                if (v.getClass().getSimpleName().contains(want)) {
+                    v.setBackground(new GlassBackdropDrawable(v));
+                    XposedBridge.log("GlassLock: backdrop set on " + v.getClass().getName()
+                            + " [" + v.getWidth() + "x" + v.getHeight() + "]");
+                    return;
+                }
+                p = v.getParent();
+            }
+        }
+        XposedBridge.log("GlassLock: no bouncer host found for the backdrop");
     }
 
     private static final class PinState {
