@@ -37,10 +37,9 @@ final class GlassBackdrop {
         }
 
         if (src != null) {
-            detail = scaleTo(src, 170);
-            // two-step downscale averages pixels -> smooth blur, then bilinear upscale on draw
-            blur = scaleTo(scaleTo(src, 90), 48);
-            if (src != detail && src != blur) src.recycle();
+            detail = scaleTo(scaleTo(src, 200), 120); // soft, like the blurred content behind a glass bar
+            blur = detail;
+            if (src != detail) src.recycle();
         } else {
             blur = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
             blur.eraseColor(Color.rgb(30, 34, 40));

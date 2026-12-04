@@ -30,42 +30,35 @@ class GlassKeypadView extends View {
             "uniform float2 center;\n" +
             "uniform float radius;\n" +
             "uniform float press;\n" +
-            "float3 sat(float3 c, float s) {\n" +
-            "  float l = dot(c, float3(0.299, 0.587, 0.114));\n" +
-            "  return mix(float3(l), c, s);\n" +
-            "}\n" +
             "half4 main(float2 p) {\n" +
             "  float2 q = p - center;\n" +
             "  float d = length(q);\n" +
-            "  if (d > radius + 14.0) return half4(0.0);\n" +
-            "  float sh = (1.0 - smoothstep(radius - 6.0, radius + 12.0, length(q - float2(0.0, 5.0)))) * 0.20;\n" +
+            "  if (d > radius + 16.0) return half4(0.0);\n" +
+            "  float sh = (1.0 - smoothstep(radius - 4.0, radius + 14.0, length(q - float2(0.0, 6.0)))) * 0.28;\n" +
             "  float cov = clamp(radius - d + 0.5, 0.0, 1.0);\n" +
             "  float3 gc = float3(0.0);\n" +
             "  float ga = 0.0;\n" +
             "  if (cov > 0.0) {\n" +
             "    float t = clamp(d / radius, 0.0, 1.0);\n" +
             "    float2 dir = q / max(d, 0.001);\n" +
-            "    float t4 = t * t * t * t;\n" +
-            "    float2 uv = center + q * (0.86 + 0.55 * t4);\n" +
-            "    float disp = 1.0 + 7.0 * t4;\n" +
+            "    float t5 = t * t * t * t * t;\n" +
+            "    float2 uv = center + q * (0.92 + 0.45 * t5);\n" +
+            "    float disp = 0.5 + 3.5 * t5;\n" +
             "    float3 c;\n" +
             "    c.r = bg.eval(uv + dir * disp).r;\n" +
             "    c.g = bg.eval(uv).g;\n" +
             "    c.b = bg.eval(uv - dir * disp).b;\n" +
-            "    c = sat(c, 1.35) * 1.10 + 0.03;\n" +
-            "    c = mix(c, float3(1.0), 0.07 + 0.38 * press);\n" +
-            "    float2 hc = (q - float2(-0.30, -0.38) * radius) / (radius * 0.55);\n" +
-            "    c += 0.16 * exp(-dot(hc, hc));\n" +
-            "    c += 0.10 * smoothstep(0.70, 1.0, t);\n" +
-            "    float rw = max(1.4, radius * 0.035);\n" +
-            "    float rim = smoothstep(radius - rw * 2.0, radius - rw * 0.5, d);\n" +
-            "    float2 L = normalize(float2(-0.55, -0.83));\n" +
+            "    c = c * 0.60 + 0.035;\n" +                       // dark glass, keeps the colour behind it
+            "    c = mix(c, float3(1.0), 0.05 + 0.20 * press);\n" + // pressed = lighter, like the selected tab
+            "    c += 0.04 * smoothstep(0.55, 1.0, t) * (1.0 - t);\n" +
+            "    float rw = max(1.2, radius * 0.03);\n" +
+            "    float rim = smoothstep(radius - rw * 2.0, radius - rw * 0.4, d);\n" +
+            "    float2 L = normalize(float2(-0.5, -0.85));\n" +
             "    float s1 = pow(max(dot(dir, L), 0.0), 2.0);\n" +
             "    float s2 = pow(max(dot(dir, -L), 0.0), 2.0);\n" +
-            "    c += rim * (0.95 * s1 + 0.55 * s2 + 0.16);\n" +
-            "    c -= 0.05 * smoothstep(0.5, 0.95, t) * (1.0 - s1) * (1.0 - rim);\n" +
+            "    c += rim * (0.30 * s1 + 0.14 * s2 + 0.07);\n" +
             "    c = clamp(c, 0.0, 1.0);\n" +
-            "    float a = 0.90 + 0.10 * press;\n" +
+            "    float a = 0.93;\n" +
             "    gc = c * a * cov;\n" +
             "    ga = a * cov;\n" +
             "  }\n" +
@@ -164,7 +157,7 @@ class GlassKeypadView extends View {
         for (int i = 0; i < 11; i++) {
             float cx = cx(i), cy = cy(i);
             float p = Math.max(0f, Math.min(1.3f, pos[i]));
-            float r = radius * (1f + 0.14f * pos[i]);
+            float r = radius * (1f + 0.10f * pos[i]);
             RuntimeShader rs = shaders[i];
             rs.setFloatUniform("center", cx, cy);
             rs.setFloatUniform("radius", r);
