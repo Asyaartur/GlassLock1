@@ -1,8 +1,11 @@
 package com.glasslock;
 
+import android.app.ActivityManager;
+import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -86,8 +89,11 @@ final class GlassInstaller {
         for (View r : rows) firstIdx = Math.min(firstIdx, lca.indexOfChild(r));
 
         // 5) the keypad
+        final PinState st = new PinState();
+        st.pinLen = pinLength(root.getContext());
+        XposedBridge.log("GlassLock: PIN length = " + st.pinLen);
         final GlassKeypadView pad = new GlassKeypadView(root.getContext(), new GlassKeypadView.Listener() {
-            @Override public void onKey(int keyCode) { sendKey(root, entry, keyCode); }
+            @Override public void onKey(int keyCode) { sendKey(root, entry, st, keyCode); }
         });
         ViewGroup.LayoutParams lp;
         if (lca instanceof LinearLayout) {
@@ -111,15 +117,23 @@ final class GlassInstaller {
             ViewGroup.LayoutParams dlp = copyParams(entry.getLayoutParams());
             entry.setVisibility(View.INVISIBLE);
             ep.addView(dots, ep.indexOfChild(entry) + 1, dlp);
+        } else if (lca instanceof LinearLayout) {
+            // entry not found: put the dots right above the keypad
+            float dpi = root.getResources().getDisplayMetrics().density;
+            lca.addView(dots, lca.indexOfChild(pad),
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * dpi)));
         }
 
-        // 7) keep dots/keypad in sync with the real entry
+        // 7) keep dots/keypad in sync with the real entry (or our own counter if the entry is unreadable)
+        dots.setTotal(st.pinLen);
         final Runnable poll = new Runnable() {
             @Override public void run() {
-                int n = readLength(entry);
+                int real = readLength(entry);
+                if (real > 0) st.entryReadable = true;
+                int n = st.entryReadable ? real : st.local;
                 dots.setCount(n);
                 pad.setLength(n);
-                if (pad.isAttachedToWindow()) UI.postDelayed(this, 50);
+                if (pad.isAttachedToWindow()) UI.postDelayed(this, 40);
             }
         };
         pad.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -130,16 +144,93 @@ final class GlassInstaller {
         XposedBridge.log("GlassLock: glass keypad installed (" + keys.size() + " keys, " + rows.size() + " rows)");
     }
 
-    private static void sendKey(ViewGroup root, View entry, int keyCode) {
+    private static final class PinState {
+        int local = 0;            // our own digit counter (fallback)
+        int pinLen = -1;          // real PIN length, -1 unknown
+        boolean entryReadable = false;
+        Runnable resetTask;
+    }
+
+    private static void scheduleReset(final PinState st, long delay) {
+        if (st.resetTask != null) UI.removeCallbacks(st.resetTask);
+        st.resetTask = new Runnable() { @Override public void run() { st.local = 0; } };
+        UI.postDelayed(st.resetTask, delay);
+    }
+
+    private static void sendKey(ViewGroup root, View entry, PinState st, int keyCode) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            st.local = 0;
+            cancel(root);
+            return;
+        }
         long t = android.os.SystemClock.uptimeMillis();
         KeyEvent down = new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0);
         KeyEvent up = new KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0);
         boolean handled = root.onKeyDown(keyCode, down);
         root.onKeyUp(keyCode, up);
-        if (!handled && entry != null && keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
-            try {
-                XposedHelpers.callMethod(entry, "append", (char) ('0' + (keyCode - KeyEvent.KEYCODE_0)));
-            } catch (Throwable ignored) { }
+
+        boolean digit = keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9;
+        if (digit) {
+            if (!handled && entry != null) {
+                try { XposedHelpers.callMethod(entry, "append", (char) ('0' + (keyCode - KeyEvent.KEYCODE_0))); }
+                catch (Throwable ignored) { }
+            }
+            st.local++;
+            // a full auto-confirm PIN gets submitted by the stock code; a wrong one clears the entry
+            if (st.pinLen > 0 && st.local >= st.pinLen) scheduleReset(st, 600);
+        } else if (keyCode == KeyEvent.KEYCODE_DEL) {
+            if (!handled && entry != null) {
+                try { XposedHelpers.callMethod(entry, "deleteLastChar"); } catch (Throwable ignored) { }
+            }
+            st.local = Math.max(0, st.local - 1);
+        } else if (keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (!handled) {
+                try { XposedHelpers.callMethod(root, "verifyPasswordAndUnlock"); } catch (Throwable ignored) { }
+            }
+            scheduleReset(st, 600);
+        }
+    }
+
+    /** Goes back to the lockscreen (same as the system Back gesture). */
+    private static void cancel(ViewGroup root) {
+        long t = android.os.SystemClock.uptimeMillis();
+        KeyEvent d = new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0);
+        KeyEvent u = new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0);
+        if (inject(d) && inject(u)) return;
+        try {
+            root.getRootView().dispatchKeyEvent(d);
+            root.getRootView().dispatchKeyEvent(u);
+        } catch (Throwable th) { XposedBridge.log(th); }
+    }
+
+    private static boolean inject(InputEvent e) {
+        try { // Android 14+
+            Class<?> g = Class.forName("android.hardware.input.InputManagerGlobal");
+            Object inst = XposedHelpers.callStaticMethod(g, "getInstance");
+            try { return (Boolean) XposedHelpers.callMethod(inst, "injectInputEvent", e, 0, -1); }
+            catch (Throwable x) { return (Boolean) XposedHelpers.callMethod(inst, "injectInputEvent", e, 0); }
+        } catch (Throwable ignored) { }
+        try { // Android 13
+            Object im = XposedHelpers.callStaticMethod(android.hardware.input.InputManager.class, "getInstance");
+            return (Boolean) XposedHelpers.callMethod(im, "injectInputEvent", e, 0);
+        } catch (Throwable th) {
+            XposedBridge.log("GlassLock: inject failed: " + th);
+            return false;
+        }
+    }
+
+    /** Real PIN length from the lock settings, or -1 if unknown (then only typed dots are shown). */
+    private static int pinLength(Context c) {
+        try {
+            Class<?> k = Class.forName("com.android.internal.widget.LockPatternUtils");
+            Object lpu = XposedHelpers.newInstance(k, c);
+            int uid = (Integer) XposedHelpers.callStaticMethod(ActivityManager.class, "getCurrentUser");
+            Object r = XposedHelpers.callMethod(lpu, "getPinLength", uid);
+            int n = (Integer) r;
+            return n > 0 ? n : -1;
+        } catch (Throwable t) {
+            XposedBridge.log("GlassLock: getPinLength failed: " + t);
+            return -1;
         }
     }
 

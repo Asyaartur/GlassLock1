@@ -31,7 +31,7 @@ final class GlassBackdrop {
 
         Bitmap out;
         if (src != null) {
-            int w = 40;
+            int w = 110;
             int h = Math.max(1, Math.round(w * (src.getHeight() / (float) src.getWidth())));
             out = Bitmap.createScaledBitmap(src, w, h, true); // downscale == cheap blur
             if (out != src) src.recycle();

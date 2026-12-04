@@ -6,65 +6,83 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.util.DisplayMetrics;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
-import android.util.DisplayMetrics;
 
-/** 3x4 keypad drawn with a liquid-glass AGSL shader over the blurred lockscreen wallpaper. */
+import java.util.Locale;
+
+/**
+ * 3x4 liquid-glass keypad.
+ * Cells: 0..8 = digits 1..9, 9 = OK (bottom-left), 10 = digit 0, 11 = Cancel/Delete (bottom-right).
+ */
 class GlassKeypadView extends View {
 
     interface Listener { void onKey(int keyCode); }
 
-    // Cells: 0..8 = digits 1..9, 9 = confirm, 10 = digit 0, 11 = backspace
     private static final String AGSL =
             "uniform shader bg;\n" +
             "uniform float2 center;\n" +
             "uniform float radius;\n" +
             "uniform float press;\n" +
+            "float3 sat(float3 c, float s) {\n" +
+            "  float l = dot(c, float3(0.299, 0.587, 0.114));\n" +
+            "  return mix(float3(l), c, s);\n" +
+            "}\n" +
             "half4 main(float2 p) {\n" +
             "  float2 q = p - center;\n" +
             "  float d = length(q);\n" +
+            "  if (d > radius + 14.0) return half4(0.0);\n" +
+            "  float sh = (1.0 - smoothstep(radius - 6.0, radius + 12.0, length(q - float2(0.0, 5.0)))) * 0.20;\n" +
             "  float cov = clamp(radius - d + 0.5, 0.0, 1.0);\n" +
-            "  if (cov <= 0.0) return half4(0.0);\n" +
-            "  float t = clamp(d / radius, 0.0, 1.0);\n" +
-            "  float2 dir = q / max(d, 0.001);\n" +
-            "  float bend = t * t * t;\n" +
-            "  float2 uv = p - dir * bend * radius * 0.45;\n" +
-            "  float ca = bend * 2.5;\n" +
-            "  float3 c;\n" +
-            "  c.r = bg.eval(uv + dir * ca).r;\n" +
-            "  c.g = bg.eval(uv).g;\n" +
-            "  c.b = bg.eval(uv - dir * ca).b;\n" +
-            "  c = mix(c, float3(1.0), 0.14 + 0.18 * press);\n" +
-            "  c += 0.05 * (1.0 - t);\n" +
-            "  float rim = smoothstep(radius - 4.0, radius - 0.5, d);\n" +
-            "  float2 L = normalize(float2(-0.6, -0.8));\n" +
-            "  float s1 = pow(max(dot(dir, L), 0.0), 3.0);\n" +
-            "  float s2 = pow(max(dot(dir, -L), 0.0), 3.0);\n" +
-            "  c += float3(1.0) * rim * (0.75 * s1 + 0.35 * s2 + 0.12);\n" +
-            "  c -= 0.06 * smoothstep(0.55, 1.0, t) * (1.0 - s1);\n" +
-            "  c = clamp(c, 0.0, 1.0);\n" +
-            "  float a = cov * (0.85 + 0.15 * press);\n" +
-            "  return half4(half3(c * a), half(a));\n" +
+            "  float3 gc = float3(0.0);\n" +
+            "  float ga = 0.0;\n" +
+            "  if (cov > 0.0) {\n" +
+            "    float t = clamp(d / radius, 0.0, 1.0);\n" +
+            "    float2 dir = q / max(d, 0.001);\n" +
+            "    float t4 = t * t * t * t;\n" +
+            "    float2 uv = center + q * (0.86 + 0.55 * t4);\n" +
+            "    float disp = 1.0 + 7.0 * t4;\n" +
+            "    float3 c;\n" +
+            "    c.r = bg.eval(uv + dir * disp).r;\n" +
+            "    c.g = bg.eval(uv).g;\n" +
+            "    c.b = bg.eval(uv - dir * disp).b;\n" +
+            "    c = sat(c, 1.35) * 1.10 + 0.03;\n" +
+            "    c = mix(c, float3(1.0), 0.07 + 0.38 * press);\n" +
+            "    float2 hc = (q - float2(-0.30, -0.38) * radius) / (radius * 0.55);\n" +
+            "    c += 0.16 * exp(-dot(hc, hc));\n" +
+            "    c += 0.10 * smoothstep(0.70, 1.0, t);\n" +
+            "    float rw = max(1.4, radius * 0.035);\n" +
+            "    float rim = smoothstep(radius - rw * 2.0, radius - rw * 0.5, d);\n" +
+            "    float2 L = normalize(float2(-0.55, -0.83));\n" +
+            "    float s1 = pow(max(dot(dir, L), 0.0), 2.0);\n" +
+            "    float s2 = pow(max(dot(dir, -L), 0.0), 2.0);\n" +
+            "    c += rim * (0.95 * s1 + 0.55 * s2 + 0.16);\n" +
+            "    c -= 0.05 * smoothstep(0.5, 0.95, t) * (1.0 - s1) * (1.0 - rim);\n" +
+            "    c = clamp(c, 0.0, 1.0);\n" +
+            "    float a = 0.90 + 0.10 * press;\n" +
+            "    gc = c * a * cov;\n" +
+            "    ga = a * cov;\n" +
+            "  }\n" +
+            "  float oa = ga + sh * (1.0 - ga);\n" +
+            "  return half4(half3(gc), half(oa));\n" +
             "}\n";
 
     private final Listener listener;
-    private final float dp;
     private final RuntimeShader[] shaders = new RuntimeShader[12];
     private final Paint[] paints = new Paint[12];
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint icon = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path iconPath = new Path();
     private final Matrix matrix = new Matrix();
     private final int[] loc = new int[2];
-    private final float[] press = new float[12];
+    private final float[] pos = new float[12];
+    private final float[] vel = new float[12];
     private final float[] target = new float[12];
+    private final String cancelLabel, deleteLabel;
     private BitmapShader bgShader;
     private int downCell = -1;
     private int length = 0;
@@ -73,16 +91,12 @@ class GlassKeypadView extends View {
     GlassKeypadView(Context c, Listener l) {
         super(c);
         listener = l;
-        DisplayMetrics dm = c.getResources().getDisplayMetrics();
-        dp = dm.density;
+        boolean ru = "ru".equals(Locale.getDefault().getLanguage());
+        cancelLabel = ru ? "Отменить" : "Cancel";
+        deleteLabel = ru ? "Удалить" : "Delete";
         text.setColor(0xFFFFFFFF);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        icon.setColor(0xFFFFFFFF);
-        icon.setStyle(Paint.Style.STROKE);
-        icon.setStrokeWidth(2f * dp);
-        icon.setStrokeCap(Paint.Cap.ROUND);
-        icon.setStrokeJoin(Paint.Join.ROUND);
         setClickable(true);
     }
 
@@ -95,8 +109,7 @@ class GlassKeypadView extends View {
         super.onAttachedToWindow();
         Bitmap b = GlassBackdrop.get(getContext());
         bgShader = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        for (int i = 0; i < 12; i++) {
-            if (i == 9 || i == 11) continue;
+        for (int i = 0; i < 11; i++) {
             RuntimeShader rs = new RuntimeShader(AGSL);
             rs.setInputShader("bg", bgShader);
             shaders[i] = rs;
@@ -107,10 +120,9 @@ class GlassKeypadView extends View {
     }
 
     private void layoutGrid() {
-        int w = getWidth(), h = getHeight();
-        cs = Math.min(w / 3f, h / 4f);
-        x0 = (w - cs * 3f) / 2f;
-        y0 = (h - cs * 4f) / 2f;
+        cs = Math.min(getWidth() / 3f, getHeight() / 4f);
+        x0 = (getWidth() - cs * 3f) / 2f;
+        y0 = (getHeight() - cs * 4f) / 2f;
         radius = cs * 0.5f * 0.80f;
     }
 
@@ -133,67 +145,45 @@ class GlassKeypadView extends View {
     protected void onDraw(Canvas canvas) {
         if (bgShader == null) return;
         layoutGrid();
-        // Keep the shader's coordinate system aligned with the screen so the glass shows
-        // the right slice of wallpaper.
-        Bitmap b = GlassBackdrop.get(getContext());
-        updateBackdropMatrix(b);
+        updateBackdropMatrix(GlassBackdrop.get(getContext()));
 
+        // spring animation: slight overshoot gives the "liquid" feel
         boolean moving = false;
         for (int i = 0; i < 12; i++) {
-            float diff = target[i] - press[i];
-            if (Math.abs(diff) > 0.002f) {
-                press[i] += diff * 0.32f;
-                moving = true;
+            float force = (target[i] - pos[i]) * 0.20f;
+            vel[i] = (vel[i] + force) * 0.74f;
+            pos[i] += vel[i];
+            if (Math.abs(vel[i]) < 0.002f && Math.abs(target[i] - pos[i]) < 0.002f) {
+                pos[i] = target[i];
+                vel[i] = 0f;
             } else {
-                press[i] = target[i];
+                moving = true;
             }
         }
 
-        for (int i = 0; i < 12; i++) {
-            float cx = cx(i), cy = cy(i), p = press[i];
-            if (i == 9) { drawCheck(canvas, cx, cy); continue; }
-            if (i == 11) { drawBackspace(canvas, cx, cy); continue; }
-
-            float r = radius * (1f + 0.12f * p);
+        for (int i = 0; i < 11; i++) {
+            float cx = cx(i), cy = cy(i);
+            float p = Math.max(0f, Math.min(1.3f, pos[i]));
+            float r = radius * (1f + 0.14f * pos[i]);
             RuntimeShader rs = shaders[i];
             rs.setFloatUniform("center", cx, cy);
             rs.setFloatUniform("radius", r);
-            rs.setFloatUniform("press", p);
-            canvas.drawRect(cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2, paints[i]);
+            rs.setFloatUniform("press", Math.min(1f, p));
+            canvas.drawRect(cx - r - 16, cy - r - 16, cx + r + 16, cy + r + 16, paints[i]);
 
-            String label = String.valueOf(i == 10 ? 0 : i + 1);
-            text.setTextSize(cs * 0.36f * (1f + 0.18f * p));
+            String label = i == 9 ? "OK" : String.valueOf(i == 10 ? 0 : i + 1);
+            text.setTextSize(cs * (i == 9 ? 0.26f : 0.36f) * (1f + 0.16f * pos[i]));
             Paint.FontMetrics fm = text.getFontMetrics();
             canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) / 2f, text);
         }
+
+        // bottom-right: Cancel when nothing typed, Delete once a digit is typed
+        text.setTextSize(cs * 0.20f * (1f + 0.10f * pos[11]));
+        Paint.FontMetrics fm = text.getFontMetrics();
+        canvas.drawText(length > 0 ? deleteLabel : cancelLabel, cx(11),
+                cy(11) - (fm.ascent + fm.descent) / 2f, text);
+
         if (moving) postInvalidateOnAnimation();
-    }
-
-    private void drawBackspace(Canvas c, float cx, float cy) {
-        if (length <= 0) return;
-        float u = cs * 0.16f;
-        iconPath.reset();
-        iconPath.moveTo(cx - u, cy);
-        iconPath.lineTo(cx - u * 0.45f, cy - u * 0.7f);
-        iconPath.lineTo(cx + u, cy - u * 0.7f);
-        iconPath.lineTo(cx + u, cy + u * 0.7f);
-        iconPath.lineTo(cx - u * 0.45f, cy + u * 0.7f);
-        iconPath.close();
-        iconPath.moveTo(cx - u * 0.1f, cy - u * 0.3f);
-        iconPath.lineTo(cx + u * 0.5f, cy + u * 0.3f);
-        iconPath.moveTo(cx + u * 0.5f, cy - u * 0.3f);
-        iconPath.lineTo(cx - u * 0.1f, cy + u * 0.3f);
-        c.drawPath(iconPath, icon);
-    }
-
-    private void drawCheck(Canvas c, float cx, float cy) {
-        if (length < 4) return;
-        float u = cs * 0.17f;
-        iconPath.reset();
-        iconPath.moveTo(cx - u * 0.8f, cy);
-        iconPath.lineTo(cx - u * 0.2f, cy + u * 0.6f);
-        iconPath.lineTo(cx + u * 0.8f, cy - u * 0.6f);
-        c.drawPath(iconPath, icon);
     }
 
     private int hit(float x, float y) {
@@ -201,16 +191,13 @@ class GlassKeypadView extends View {
         int col = (int) Math.floor((x - x0) / cs);
         int row = (int) Math.floor((y - y0) / cs);
         if (col < 0 || col > 2 || row < 0 || row > 3) return -1;
-        int i = row * 3 + col;
-        if (i == 9 && length < 4) return -1;
-        if (i == 11 && length <= 0) return -1;
-        return i;
+        return row * 3 + col;
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: {
+            case MotionEvent.ACTION_DOWN:
                 downCell = hit(e.getX(), e.getY());
                 if (downCell >= 0) {
                     target[downCell] = 1f;
@@ -218,17 +205,14 @@ class GlassKeypadView extends View {
                     invalidate();
                 }
                 return true;
-            }
-            case MotionEvent.ACTION_MOVE: {
-                int h = hit(e.getX(), e.getY());
-                if (h != downCell && downCell >= 0) {
+            case MotionEvent.ACTION_MOVE:
+                if (downCell >= 0 && hit(e.getX(), e.getY()) != downCell) {
                     target[downCell] = 0f;
                     downCell = -1;
                     invalidate();
                 }
                 return true;
-            }
-            case MotionEvent.ACTION_UP: {
+            case MotionEvent.ACTION_UP:
                 if (downCell >= 0) {
                     int cell = downCell;
                     target[cell] = 0f;
@@ -237,13 +221,11 @@ class GlassKeypadView extends View {
                     fire(cell);
                 }
                 return true;
-            }
-            case MotionEvent.ACTION_CANCEL: {
+            case MotionEvent.ACTION_CANCEL:
                 if (downCell >= 0) target[downCell] = 0f;
                 downCell = -1;
                 invalidate();
                 return true;
-            }
         }
         return super.onTouchEvent(e);
     }
@@ -251,7 +233,7 @@ class GlassKeypadView extends View {
     private void fire(int cell) {
         int code;
         if (cell == 9) code = KeyEvent.KEYCODE_ENTER;
-        else if (cell == 11) code = KeyEvent.KEYCODE_DEL;
+        else if (cell == 11) code = length > 0 ? KeyEvent.KEYCODE_DEL : KeyEvent.KEYCODE_BACK;
         else if (cell == 10) code = KeyEvent.KEYCODE_0;
         else code = KeyEvent.KEYCODE_1 + cell;
         listener.onKey(code);
