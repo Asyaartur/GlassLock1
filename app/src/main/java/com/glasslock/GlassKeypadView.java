@@ -134,7 +134,12 @@ half4 main(float2 coord) {
 }
 """;
 
+    private static final String[] LAT = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
+    private static final String[] RU = {"АБВГ", "ДЕЖЗ", "ИЙКЛ", "МНОП", "РСТУ", "ФХЦЧ", "ШЩЪЫ", "ЬЭЮЯ"};
+
     private final Listener listener;
+    private final Paint letters = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final boolean ruLocale;
     private final RuntimeShader[] shaders = new RuntimeShader[12];
     private final Paint[] paints = new Paint[12];
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -154,6 +159,11 @@ half4 main(float2 coord) {
         super(c);
         listener = l;
         boolean ru = "ru".equals(Locale.getDefault().getLanguage());
+        ruLocale = ru;
+        letters.setColor(0xFFFFFFFF);
+        letters.setTextAlign(Paint.Align.CENTER);
+        letters.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        letters.setLetterSpacing(0.14f);
         cancelLabel = ru ? "Отменить" : "Cancel";
         deleteLabel = ru ? "Удалить" : "Delete";
         text.setColor(0xFFFFFFFF);
@@ -169,6 +179,8 @@ half4 main(float2 coord) {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        setAlpha(0f);
+        animate().alpha(1f).setDuration(260).start();
         Bitmap pic = GlassWallpaper.get(getContext());
         content = new BitmapShader(pic, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
 
@@ -192,7 +204,7 @@ half4 main(float2 coord) {
             rs.setFloatUniform("light", 0.52f, 1.03f, 0.19f, 1f);
             rs.setFloatUniform("glow", 0.39f, 3.57f * px, 0.6f, 16f * px + 1f);
             rs.setFloatUniform("dir", 0f, 1f, 1f, 1f);
-            rs.setFloatUniform("face", 1f, 0.97f, 0.02f);
+            rs.setFloatUniform("face", 1f, 0.92f, 0.02f);
             rs.setFloatUniform("adapt", 0f, 0f);
             rs.setFloatUniform("lensK", 1.73f);
             rs.setFloatUniform("lensSide", 0f);
@@ -251,17 +263,33 @@ half4 main(float2 coord) {
             // glass-local pixel -> wallpaper picture pixel
             rs.setFloatUniform("toContent", 1f / scaleS, 0f, 0f, 1f / scaleS);
             rs.setFloatUniform("toContentT", (loc[0] + left - transX) / scaleS, (loc[1] + top - transY) / scaleS);
-            rs.setColorUniform("tint", Color.argb((int) (255 * (0.12f + 0.40f * p)), 255, 255, 255));
+            rs.setColorUniform("tint", Color.argb((int) (255 * (0.36f + 0.34f * p)), 255, 255, 255));
             float reach = 4f * px;
             canvas.save();
             canvas.translate(left, top);
             canvas.drawRoundRect(-reach, -reach, size + reach, size + reach, r + reach, r + reach, paints[i]);
             canvas.restore();
 
-            String label = i == 9 ? "OK" : String.valueOf(i == 10 ? 0 : i + 1);
-            text.setTextSize(cs * (i == 9 ? 0.26f : 0.36f) * (1f + 0.16f * pos[i]));
-            Paint.FontMetrics fm = text.getFontMetrics();
-            canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) / 2f, text);
+            if (i == 9) {
+                text.setTextSize(cs * 0.26f * (1f + 0.16f * pos[i]));
+                drawCentered(canvas, "OK", cx, cy, text);
+            } else {
+                String digit = String.valueOf(i == 10 ? 0 : i + 1);
+                boolean hasLetters = i >= 1 && i <= 8;
+                float d = 2f * r;
+                float k = 1f + 0.16f * pos[i];
+                text.setTextSize(cs * 0.36f * k);
+                drawCentered(canvas, digit, cx, cy - (hasLetters ? 0.175f * d : 0f), text);
+                if (hasLetters) {
+                    letters.setTextSize(d * 0.105f * k);
+                    if (ruLocale) {
+                        drawCentered(canvas, RU[i - 1], cx, cy + 0.10f * d, letters);
+                        drawCentered(canvas, LAT[i - 1], cx, cy + 0.235f * d, letters);
+                    } else {
+                        drawCentered(canvas, LAT[i - 1], cx, cy + 0.17f * d, letters);
+                    }
+                }
+            }
         }
 
         // bottom-right: Cancel when nothing typed, Delete once a digit is typed
@@ -271,6 +299,11 @@ half4 main(float2 coord) {
                 cy(11) - (fm.ascent + fm.descent) / 2f, text);
 
         if (moving) postInvalidateOnAnimation();
+    }
+
+    private static void drawCentered(Canvas c, String t, float x, float yCenter, Paint p) {
+        Paint.FontMetrics fm = p.getFontMetrics();
+        c.drawText(t, x, yCenter - (fm.ascent + fm.descent) / 2f, p);
     }
 
     private int hit(float x, float y) {

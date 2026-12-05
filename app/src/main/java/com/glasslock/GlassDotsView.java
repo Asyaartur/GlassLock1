@@ -47,10 +47,19 @@ class GlassDotsView extends View {
         float pop = Math.min(1f, (SystemClock.uptimeMillis() - changedAt) / 160f);
         for (int i = 0; i < n; i++) {
             boolean filled = i < count;
-            float r = (filled ? 4.8f : 3.4f) * dp;
-            if (filled && i == count - 1) r *= 1f + 0.45f * (1f - pop);
-            paint.setColor(filled ? 0xFFFFFFFF : 0x66FFFFFF);
-            canvas.drawCircle(startX + i * gap, cy, r, paint);
+            float x = startX + i * gap;
+            if (filled) {
+                float r = 5.0f * dp;
+                if (i == count - 1) r *= 1f + 0.40f * (1f - pop);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xFFFFFFFF);
+                canvas.drawCircle(x, cy, r, paint);
+            } else {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.6f * dp);
+                paint.setColor(0xFFFFFFFF);
+                canvas.drawCircle(x, cy, 4.4f * dp, paint);
+            }
         }
         if (pop < 1f) postInvalidateOnAnimation();
     }
