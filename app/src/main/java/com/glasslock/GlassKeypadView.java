@@ -1,14 +1,17 @@
 package com.glasslock;
 
 import android.content.Context;
+import android.graphics.BitmapShader;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Shader;
+import android.hardware.display.DisplayManager;
+import android.graphics.Point;
 import android.graphics.Paint;
 import android.graphics.RuntimeShader;
-import android.graphics.drawable.Drawable;
 import android.graphics.Typeface;
 import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import java.lang.reflect.Method;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -24,44 +27,112 @@ class GlassKeypadView extends View {
 
     interface Listener { void onKey(int keyCode); }
 
-    private static final String AGSL =
-            "uniform float2 center;\n" +
-            "uniform float radius;\n" +
-            "uniform float press;\n" +
-            "uniform float darken;\n" +
-            "half4 main(float2 p) {\n" +
-            "  float2 q = p - center;\n" +
-            "  float d = length(q);\n" +
-            "  if (d > radius + 16.0) return half4(0.0);\n" +
-            "  float sh = (1.0 - smoothstep(radius - 4.0, radius + 14.0, length(q - float2(0.0, 6.0)))) * 0.22;\n" +
-            "  float cov = clamp(radius - d + 0.5, 0.0, 1.0);\n" +
-            "  float aw = 0.0;\n" +
-            "  float ab = 0.0;\n" +
-            "  if (cov > 0.0) {\n" +
-            "    float t = clamp(d / radius, 0.0, 1.0);\n" +
-            "    float2 dir = q / max(d, 0.001);\n" +
-            "    float2 L = normalize(float2(-0.5, -0.85));\n" +
-            "    float s1 = pow(max(dot(dir, L), 0.0), 2.0);\n" +
-            "    float s2 = pow(max(dot(dir, -L), 0.0), 2.0);\n" +
-            "    float ty = clamp(q.y / radius * 0.5 + 0.5, 0.0, 1.0);\n" +
-            "    aw = 0.05 + 0.10 * (1.0 - ty);\n" +
-            "    float band = smoothstep(0.78, 1.0, t);\n" +
-            "    aw += band * (0.10 + 0.22 * s1 + 0.10 * s2);\n" +
-            "    float rw = max(1.3, radius * 0.03);\n" +
-            "    float rim = smoothstep(radius - rw * 2.0, radius - rw * 0.4, d);\n" +
-            "    aw += rim * (0.10 + 0.50 * s1 + 0.25 * s2);\n" +
-            "    float2 hc = (q - float2(-0.28, -0.40) * radius) / (radius * 0.50);\n" +
-            "    aw += 0.12 * exp(-dot(hc, hc));\n" +
-            "    aw += 0.22 * press;\n" +
-            "    aw = clamp(aw, 0.0, 0.95);\n" +
-            "    ab = clamp((0.08 + 0.10 * smoothstep(0.55, 1.0, t) * (1.0 - s1)) * (1.0 - rim) + darken, 0.0, 0.6);\n" +
-            "  }\n" +
-            "  float a1 = aw * cov;\n" +
-            "  float a2 = ab * cov;\n" +
-            "  float ga = a1 + a2 * (1.0 - a1);\n" +
-            "  float oa = ga + sh * (1.0 - ga);\n" +
-            "  return half4(half3(float3(a1)), half(oa));\n" +
-            "}\n";
+    // Lens shader taken from OneGlass (LiquidGlass.LENS_SHADER), unchanged.
+    private static final String LENS = """
+uniform shader content;
+uniform float2 size;
+uniform float2 offset;
+uniform float4 cornerRadii;
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float depthEffect;
+uniform float4 toContent;
+uniform float2 toContentT;
+uniform float4 edge;
+uniform float4 light;
+uniform float4 glow;
+uniform float4 dir;
+uniform float3 face;
+uniform float2 adapt;
+uniform float lensK;
+uniform float lensSide;
+uniform float litPow;
+uniform float2 cornerShape;
+uniform float hairPow;
+uniform float milk;
+layout(color) uniform half4 tint;
+float radiusAt(float2 coord, float4 radii) {
+    if (coord.x >= 0.0) {
+        if (coord.y <= 0.0) return radii.y;
+        else return radii.z;
+    } else {
+        if (coord.y <= 0.0) return radii.x;
+        else return radii.w;
+    }
+}
+float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+    float outside = length(max(cornerCoord, 0.0)) - radius;
+    float inside = min(max(cornerCoord.x, cornerCoord.y), 0.0);
+    return outside + inside;
+}
+float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0) {
+        return sign(coord) * normalize(max(cornerCoord, 0.0));
+    } else {
+        float gradX = step(cornerCoord.y, cornerCoord.x);
+        return sign(coord) * float2(gradX, 1.0 - gradX);
+    }
+}
+float circleMap(float x) {
+    if (lensK < 0.5) return 1.0 - sqrt(1.0 - x * x);
+    return 1.0 - pow(max(1.0 - pow(x, lensK), 0.0), 1.0 / lensK);
+}
+half4 main(float2 coord) {
+    float2 halfSize = size * 0.5;
+    float2 centeredCoord = (coord + offset) - halfSize;
+    float radius = radiusAt(coord, cornerRadii);
+    float sd = sdRoundedRect(centeredCoord, halfSize, radius);
+    if (cornerShape.x > 2.01) {
+        float cr = min(radius * cornerShape.y, min(halfSize.x, halfSize.y));
+        float2 cq = abs(centeredCoord) - (halfSize - float2(cr));
+        if (cq.x > 0.0 && cq.y > 0.0) {
+            float cn = cornerShape.x;
+            float cl = pow(pow(cq.x, cn) + pow(cq.y, cn), 1.0 / cn);
+            float cg = sqrt(pow(cq.x, 2.0 * cn - 2.0) + pow(cq.y, 2.0 * cn - 2.0))
+                    / pow(cl, cn - 1.0);
+            sd = (cl - cr) / max(cg, 0.001);
+        } else {
+            sd = max(cq.x, cq.y) - cr;
+        }
+    }
+    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+    float2 sdGrad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+    float2 toMiddle = normalize(centeredCoord + float2(0.0001, 0.0001));
+    float2 n = normalize(sdGrad + 0.5 * depthEffect * toMiddle);
+    float lit = pow(abs(dot(n, dir.xy)), litPow > 0.5 ? litPow : 4.0);
+    float side = pow(abs(n.x * dir.y - n.y * dir.x), hairPow > 0.5 ? hairPow : 4.0);
+    float dl = glow.z * side * clamp(1.0 - abs(sd - edge.z) / max(edge.w, 0.001), 0.0, 1.0);
+    if (sd > 0.5) return half4(0.0, 0.0, 0.0, half(dl));
+    float t = max(-sd, 0.0);
+    float2 p = halfSize - offset + centeredCoord / face.x;
+    float sideK = lensSide > 0.5 ? mix(1.0, lensSide, abs(sdGrad.x)) : 1.0;
+    float rh = refractionHeight * sideK;
+    if (t < rh) {
+        float d = circleMap(1.0 - t / rh) * refractionAmount * sideK;
+        p += d * normalize(sdGrad + depthEffect * toMiddle);
+    }
+    half4 c = content.eval(float2(toContent.x * p.x + toContent.y * p.y + toContentT.x, toContent.z * p.x + toContent.w * p.y + toContentT.y));
+    float ag = face.y * (1.0 + adapt.x);
+    float ao = face.z * (1.0 + adapt.x) + adapt.y;
+    c.rgb = half3(clamp(float3(c.rgb) * ag + ao * float(c.a), 0.0, float(c.a)));
+    c.rgb = mix(c.rgb, tint.rgb * c.a, tint.a);
+    float inside = clamp(0.5 - sd, 0.0, 1.0);
+    if (t > glow.w) {
+        c.rgb = mix(c.rgb, half3(c.a), half(milk));
+        return c;
+    }
+    float g = glow.x * lit * exp(-t / max(glow.y, 0.001)) * light.w;
+    c.rgb = c.a - (c.a - c.rgb) * half(1.0 - g);
+    float w = mix(light.x, 1.0, lit) * clamp(1.0 - abs(t - edge.x) / max(edge.y, 0.001), 0.0, 1.0) * light.w;
+    half3 bright = half3(clamp(float3(c.rgb) * light.y + light.z * float(c.a), 0.0, float(c.a)));
+    c.rgb = mix(c.rgb, bright, half(w));
+    c.rgb *= half(1.0 - dl);
+    c.rgb = mix(c.rgb, half3(c.a), half(milk));
+    return mix(half4(0.0, 0.0, 0.0, half(dl)), c, half(inside));
+}
+""";
 
     private final Listener listener;
     private final RuntimeShader[] shaders = new RuntimeShader[12];
@@ -71,11 +142,10 @@ class GlassKeypadView extends View {
     private final float[] vel = new float[12];
     private final float[] target = new float[12];
     private final String cancelLabel, deleteLabel;
-    // real backdrop blur (ViewRootImpl#createBackgroundBlurDrawable), one per key
-    private final Drawable[] blur = new Drawable[12];
-    private final float[] blurR = new float[12];
-    private Method mRadius, mCorner, mColor;
-    private boolean blurOk = false;
+    private BitmapShader content;
+    private float scaleS = 1f, transX, transY, px = 2.75f;
+    private final int[] loc = new int[2];
+
     private int downCell = -1;
     private int length = 0;
     private float cs, x0, y0, radius;
@@ -99,30 +169,37 @@ class GlassKeypadView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        try {
-            Object vri = XposedHelpers.callMethod(this, "getViewRootImpl");
-            for (int i = 0; i < 11; i++) {
-                Object d = XposedHelpers.callMethod(vri, "createBackgroundBlurDrawable");
-                if (!(d instanceof Drawable)) continue;
-                blur[i] = (Drawable) d;
-                if (mRadius == null) {
-                    mRadius = d.getClass().getMethod("setBlurRadius", int.class);
-                    mCorner = d.getClass().getMethod("setCornerRadius", float.class);
-                    mColor = d.getClass().getMethod("setColor", int.class);
-                }
-                mRadius.invoke(d, (int) (22 * getResources().getDisplayMetrics().density));
-                mColor.invoke(d, 0x30000000);
-            }
-            blurOk = blur[0] != null;
-        } catch (Throwable t) {
-            blurOk = false;
-            XposedBridge.log("GlassLock: backdrop blur unavailable: " + t);
-        }
-        XposedBridge.log("GlassLock: backdrop blur " + (blurOk ? "OK" : "NOT available (using plain glass)"));
+        Bitmap pic = GlassWallpaper.get(getContext());
+        content = new BitmapShader(pic, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+
+        // picture -> screen mapping: centre-crop onto the real display (same as OneGlass)
+        Point real = new Point();
+        DisplayManager dmgr = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
+        dmgr.getDisplay(0).getRealSize(real);
+        float sw = Math.min(real.x, real.y), sh = Math.max(real.x, real.y);
+        scaleS = Math.max(sw / pic.getWidth(), sh / pic.getHeight());
+        transX = (sw - pic.getWidth() * scaleS) / 2f;
+        transY = (sh - pic.getHeight() * scaleS) / 2f;
+        px = sw / 393f; // "iOS point" in pixels
 
         for (int i = 0; i < 11; i++) {
-            RuntimeShader rs = new RuntimeShader(AGSL);
-            rs.setFloatUniform("darken", blurOk ? 0f : 0.22f);
+            RuntimeShader rs = new RuntimeShader(LENS);
+            rs.setInputShader("content", content);
+            // OneGlass iosLook() values
+            rs.setFloatUniform("offset", 0f, 0f);
+            rs.setFloatUniform("depthEffect", 0f);
+            rs.setFloatUniform("edge", 0.88f * px, Math.max(1f, 2.12f * px), 1.09f * px, Math.max(1f, 1.5f * px));
+            rs.setFloatUniform("light", 0.52f, 1.03f, 0.19f, 1f);
+            rs.setFloatUniform("glow", 0.39f, 3.57f * px, 0.6f, 16f * px + 1f);
+            rs.setFloatUniform("dir", 0f, 1f, 1f, 1f);
+            rs.setFloatUniform("face", 1f, 0.97f, 0.02f);
+            rs.setFloatUniform("adapt", 0f, 0f);
+            rs.setFloatUniform("lensK", 1.73f);
+            rs.setFloatUniform("lensSide", 0f);
+            rs.setFloatUniform("litPow", 4.6f);
+            rs.setFloatUniform("cornerShape", 0f, 0f);
+            rs.setFloatUniform("hairPow", 0f);
+            rs.setFloatUniform("milk", 0f);
             shaders[i] = rs;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setShader(rs);
@@ -142,7 +219,7 @@ class GlassKeypadView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (shaders[0] == null) return;
+        if (shaders[0] == null || content == null) return;
         layoutGrid();
 
         // spring animation: slight overshoot gives the "liquid" feel
@@ -159,16 +236,27 @@ class GlassKeypadView extends View {
             }
         }
 
+        getLocationOnScreen(loc);
         for (int i = 0; i < 11; i++) {
             float cx = cx(i), cy = cy(i);
-            float p = Math.max(0f, Math.min(1.3f, pos[i]));
+            float p = Math.max(0f, Math.min(1f, pos[i]));
             float r = radius * (1f + 0.10f * pos[i]);
+            float size = 2f * r;
+            float left = cx - r, top = cy - r;
             RuntimeShader rs = shaders[i];
-            rs.setFloatUniform("center", cx, cy);
-            rs.setFloatUniform("radius", r);
-            rs.setFloatUniform("press", Math.min(1f, p));
-            drawBlur(canvas, i, cx, cy, r, Math.min(1f, p));
-            canvas.drawRect(cx - r - 16, cy - r - 16, cx + r + 16, cy + r + 16, paints[i]);
+            rs.setFloatUniform("size", size, size);
+            rs.setFloatUniform("cornerRadii", r, r, r, r);
+            rs.setFloatUniform("refractionHeight", size * 0.16f);
+            rs.setFloatUniform("refractionAmount", -size * 0.483f);
+            // glass-local pixel -> wallpaper picture pixel
+            rs.setFloatUniform("toContent", 1f / scaleS, 0f, 0f, 1f / scaleS);
+            rs.setFloatUniform("toContentT", (loc[0] + left - transX) / scaleS, (loc[1] + top - transY) / scaleS);
+            rs.setColorUniform("tint", Color.argb((int) (255 * (0.12f + 0.40f * p)), 255, 255, 255));
+            float reach = 4f * px;
+            canvas.save();
+            canvas.translate(left, top);
+            canvas.drawRoundRect(-reach, -reach, size + reach, size + reach, r + reach, r + reach, paints[i]);
+            canvas.restore();
 
             String label = i == 9 ? "OK" : String.valueOf(i == 10 ? 0 : i + 1);
             text.setTextSize(cs * (i == 9 ? 0.26f : 0.36f) * (1f + 0.16f * pos[i]));
@@ -183,20 +271,6 @@ class GlassKeypadView extends View {
                 cy(11) - (fm.ascent + fm.descent) / 2f, text);
 
         if (moving) postInvalidateOnAnimation();
-    }
-
-    private void drawBlur(Canvas canvas, int i, float cx, float cy, float r, float p) {
-        Drawable d = blur[i];
-        if (!blurOk || d == null) return;
-        try {
-            d.setBounds(Math.round(cx - r), Math.round(cy - r), Math.round(cx + r), Math.round(cy + r));
-            if (Math.abs(blurR[i] - r) > 0.5f) { mCorner.invoke(d, r); blurR[i] = r; }
-            mColor.invoke(d, ((int) (0x30 + 0x20 * p) << 24) | 0x101010);
-            d.draw(canvas);
-        } catch (Throwable t) {
-            blurOk = false;
-            XposedBridge.log("GlassLock: blur draw failed: " + t);
-        }
     }
 
     private int hit(float x, float y) {
