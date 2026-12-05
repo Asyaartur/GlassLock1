@@ -110,28 +110,20 @@ final class GlassInstaller {
         for (View r : rows) r.setVisibility(View.GONE);
         lca.addView(pad, firstIdx, lp);
 
-        // 6) the dots
-        final GlassDotsView dots = new GlassDotsView(root.getContext());
-        if (entry != null && entry.getParent() instanceof ViewGroup) {
-            ViewGroup ep = (ViewGroup) entry.getParent();
-            ViewGroup.LayoutParams dlp = copyParams(entry.getLayoutParams());
-            entry.setVisibility(View.INVISIBLE);
-            ep.addView(dots, ep.indexOfChild(entry) + 1, dlp);
-        } else if (lca instanceof LinearLayout) {
-            // entry not found: put the dots right above the keypad
-            float dpi = root.getResources().getDisplayMetrics().density;
-            lca.addView(dots, lca.indexOfChild(pad),
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * dpi)));
-        }
+        // 6) hide the stock dots/entry; our keypad draws its own dots right above the keys
+        if (entry != null) entry.setVisibility(View.INVISIBLE);
 
-        // 7) keep dots/keypad in sync with the real entry (or our own counter if the entry is unreadable)
-        dots.setTotal(st.pinLen);
+        // 7) keep the keypad in sync with the real entry (or our own counter if the entry is unreadable)
+        pad.setTotal(st.pinLen);
+        final int[] prev = {0};
         final Runnable poll = new Runnable() {
             @Override public void run() {
                 int real = readLength(entry);
                 if (real > 0) st.entryReadable = true;
                 int n = st.entryReadable ? real : st.local;
-                dots.setCount(n);
+                // typed digits suddenly gone without us deleting them = wrong PIN
+                if (prev[0] >= 4 && n == 0) pad.shake();
+                prev[0] = n;
                 pad.setLength(n);
                 if (pad.isAttachedToWindow()) UI.postDelayed(this, 40);
             }

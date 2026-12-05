@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Shader;
 import android.hardware.display.DisplayManager;
 import android.graphics.Point;
+import android.animation.ValueAnimator;
 import android.graphics.Paint;
 import android.graphics.RuntimeShader;
 import android.graphics.Typeface;
@@ -151,6 +152,14 @@ half4 main(float2 coord) {
     private float scaleS = 1f, transX, transY, px = 2.75f;
     private final int[] loc = new int[2];
 
+    // dots (drawn here, right above the keys, so they never overlap the stock message text)
+    private int dotCount = 0, dotTotal = 0;
+    private long dotPopAt = 0;
+    private float shakeX = 0f;
+    private long lastFrame = 0;
+    private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float density = 1f;
+
     private int downCell = -1;
     private int length = 0;
     private float cs, x0, y0, radius;
@@ -158,6 +167,7 @@ half4 main(float2 coord) {
     GlassKeypadView(Context c, Listener l) {
         super(c);
         listener = l;
+        density = c.getResources().getDisplayMetrics().density;
         boolean ru = "ru".equals(Locale.getDefault().getLanguage());
         ruLocale = ru;
         letters.setColor(0xFFFFFFFF);
@@ -173,14 +183,34 @@ half4 main(float2 coord) {
     }
 
     void setLength(int n) {
-        if (n != length) { length = n; invalidate(); }
+        if (n != length) {
+            length = n;
+            if (n != dotCount) { dotCount = n; dotPopAt = android.os.SystemClock.uptimeMillis(); }
+            invalidate();
+        }
+    }
+
+    void setTotal(int t) {
+        if (t != dotTotal) { dotTotal = t; invalidate(); }
+    }
+
+    /** Wrong PIN: shake the dots sideways like iOS. */
+    void shake() {
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(420);
+        a.addUpdateListener(v -> {
+            float t = (float) v.getAnimatedValue();
+            shakeX = (float) Math.sin(t * Math.PI * 6) * (1f - t) * 12f * density;
+            invalidate();
+        });
+        a.start();
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         setAlpha(0f);
-        animate().alpha(1f).setDuration(260).start();
+        animate().alpha(1f).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         Bitmap pic = GlassWallpaper.get(getContext());
         content = new BitmapShader(pic, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
 
@@ -219,10 +249,13 @@ half4 main(float2 coord) {
         }
     }
 
+    private float dotsH() { return 34f * density; }
+
     private void layoutGrid() {
-        cs = Math.min(getWidth() / 3f, getHeight() / 4f);
+        float availH = getHeight() - dotsH();
+        cs = Math.min(getWidth() / 3f, availH / 4f);
         x0 = (getWidth() - cs * 3f) / 2f;
-        y0 = (getHeight() - cs * 4f) / 2f;
+        y0 = dotsH() + (availH - cs * 4f) / 2f;
         radius = cs * 0.5f * 0.80f;
     }
 
@@ -234,25 +267,22 @@ half4 main(float2 coord) {
         if (shaders[0] == null || content == null) return;
         layoutGrid();
 
-        // spring animation: slight overshoot gives the "liquid" feel
+        // iOS-like press: lights up almost instantly, fades out slowly, no size change
+        long now = System.nanoTime();
+        float dt = lastFrame == 0 ? 0.016f : Math.min(0.05f, (now - lastFrame) / 1e9f);
+        lastFrame = now;
         boolean moving = false;
         for (int i = 0; i < 12; i++) {
-            float force = (target[i] - pos[i]) * 0.20f;
-            vel[i] = (vel[i] + force) * 0.74f;
-            pos[i] += vel[i];
-            if (Math.abs(vel[i]) < 0.002f && Math.abs(target[i] - pos[i]) < 0.002f) {
-                pos[i] = target[i];
-                vel[i] = 0f;
-            } else {
-                moving = true;
-            }
+            float tau = target[i] > pos[i] ? 0.030f : 0.160f;
+            pos[i] += (target[i] - pos[i]) * (1f - (float) Math.exp(-dt / tau));
+            if (Math.abs(target[i] - pos[i]) < 0.01f) pos[i] = target[i]; else moving = true;
         }
 
         getLocationOnScreen(loc);
         for (int i = 0; i < 11; i++) {
             float cx = cx(i), cy = cy(i);
             float p = Math.max(0f, Math.min(1f, pos[i]));
-            float r = radius * (1f + 0.10f * pos[i]);
+            float r = radius;
             float size = 2f * r;
             float left = cx - r, top = cy - r;
             RuntimeShader rs = shaders[i];
@@ -263,7 +293,7 @@ half4 main(float2 coord) {
             // glass-local pixel -> wallpaper picture pixel
             rs.setFloatUniform("toContent", 1f / scaleS, 0f, 0f, 1f / scaleS);
             rs.setFloatUniform("toContentT", (loc[0] + left - transX) / scaleS, (loc[1] + top - transY) / scaleS);
-            rs.setColorUniform("tint", Color.argb((int) (255 * (0.36f + 0.34f * p)), 255, 255, 255));
+            rs.setColorUniform("tint", Color.argb((int) (255 * (0.36f + 0.30f * p)), 255, 255, 255));
             float reach = 4f * px;
             canvas.save();
             canvas.translate(left, top);
@@ -271,13 +301,13 @@ half4 main(float2 coord) {
             canvas.restore();
 
             if (i == 9) {
-                text.setTextSize(cs * 0.26f * (1f + 0.16f * pos[i]));
+                text.setTextSize(cs * 0.26f);
                 drawCentered(canvas, "OK", cx, cy, text);
             } else {
                 String digit = String.valueOf(i == 10 ? 0 : i + 1);
                 boolean hasLetters = i >= 1 && i <= 8;
                 float d = 2f * r;
-                float k = 1f + 0.16f * pos[i];
+                float k = 1f;
                 text.setTextSize(cs * 0.36f * k);
                 drawCentered(canvas, digit, cx, cy - (hasLetters ? 0.175f * d : 0f), text);
                 if (hasLetters) {
@@ -292,13 +322,40 @@ half4 main(float2 coord) {
             }
         }
 
+        drawDots(canvas);
+
         // bottom-right: Cancel when nothing typed, Delete once a digit is typed
-        text.setTextSize(cs * 0.20f * (1f + 0.10f * pos[11]));
+        text.setTextSize(cs * 0.20f);
         Paint.FontMetrics fm = text.getFontMetrics();
         canvas.drawText(length > 0 ? deleteLabel : cancelLabel, cx(11),
                 cy(11) - (fm.ascent + fm.descent) / 2f, text);
 
         if (moving) postInvalidateOnAnimation();
+    }
+
+    private void drawDots(Canvas canvas) {
+        int n = dotTotal > 0 ? Math.max(dotTotal, dotCount) : dotCount;
+        if (n == 0) return;
+        float gap = Math.min(22f * density, getWidth() * 0.8f / n);
+        float startX = getWidth() / 2f - gap * (n - 1) / 2f + shakeX;
+        float cy = dotsH() * 0.5f;
+        float pop = Math.min(1f, (android.os.SystemClock.uptimeMillis() - dotPopAt) / 160f);
+        for (int i = 0; i < n; i++) {
+            float x = startX + i * gap;
+            if (i < dotCount) {
+                float r = 5f * density;
+                if (i == dotCount - 1) r *= 1f + 0.40f * (1f - pop);
+                dotPaint.setStyle(Paint.Style.FILL);
+                dotPaint.setColor(0xFFFFFFFF);
+                canvas.drawCircle(x, cy, r, dotPaint);
+            } else {
+                dotPaint.setStyle(Paint.Style.STROKE);
+                dotPaint.setStrokeWidth(1.6f * density);
+                dotPaint.setColor(0xFFFFFFFF);
+                canvas.drawCircle(x, cy, 4.4f * density, dotPaint);
+            }
+        }
+        if (pop < 1f) postInvalidateOnAnimation();
     }
 
     private static void drawCentered(Canvas c, String t, float x, float yCenter, Paint p) {
