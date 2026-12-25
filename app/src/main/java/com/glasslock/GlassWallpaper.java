@@ -11,45 +11,56 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.os.ParcelFileDescriptor;
 
-import de.robv.android.xposed.XposedBridge;
-
-/** The lockscreen wallpaper as the glass sees it: slightly soft and more saturated (like OneGlass). */
+/** The wallpaper as the glass sees it: softened and more saturated (like OneGlass). */
 final class GlassWallpaper {
+    /** Set by the settings app to show a fake wallpaper in its preview. */
+    static Bitmap rawOverride;
+
     private static Bitmap cached;
+    private static String cachedKey = "";
     private static long cachedAt;
 
     private GlassWallpaper() { }
 
-    static synchronized Bitmap get(Context ctx) {
+    static synchronized Bitmap get(Context ctx, GlassConfig c) {
+        int w = Math.max(64, (int) c.f("softness"));
+        float sat = c.f("saturation");
+        String key = w + "/" + sat + "/" + (rawOverride != null);
         long now = System.currentTimeMillis();
-        if (cached != null && now - cachedAt < 20_000) return cached;
-        Bitmap src = null;
-        try {
-            WallpaperManager wm = WallpaperManager.getInstance(ctx);
-            src = read(wm, WallpaperManager.FLAG_LOCK);
-            if (src == null) src = read(wm, WallpaperManager.FLAG_SYSTEM);
-        } catch (Throwable t) {
-            XposedBridge.log("GlassLock: wallpaper read failed: " + t);
+        if (cached != null && key.equals(cachedKey) && (rawOverride != null || now - cachedAt < 20_000)) {
+            return cached;
+        }
+        Bitmap src = rawOverride;
+        boolean mine = false;
+        if (src == null) {
+            try {
+                WallpaperManager wm = WallpaperManager.getInstance(ctx);
+                src = read(wm, WallpaperManager.FLAG_LOCK);
+                if (src == null) src = read(wm, WallpaperManager.FLAG_SYSTEM);
+                mine = src != null;
+            } catch (Throwable t) {
+                GlassLog.log("wallpaper read failed: " + t);
+            }
         }
         Bitmap out;
         if (src == null) {
             out = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
             out.eraseColor(Color.rgb(40, 44, 50));
-            XposedBridge.log("GlassLock: no wallpaper picture, using plain colour");
+            GlassLog.log("no wallpaper picture, using plain colour");
         } else {
-            // ~400px wide: the upscale on screen gives a light blur (sigma ~ 2% of a key)
-            int w = 400;
             int h = Math.max(1, Math.round(w * (src.getHeight() / (float) src.getWidth())));
             Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
             out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            ColorMatrix sat = new ColorMatrix();
-            sat.setSaturation(1.37f);
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(sat);
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
-            p.setColorFilter(new ColorMatrixColorFilter(sat));
+            p.setColorFilter(new ColorMatrixColorFilter(cm));
             new Canvas(out).drawBitmap(small, 0, 0, p);
-            XposedBridge.log("GlassLock: wallpaper picture " + src.getWidth() + "x" + src.getHeight());
+            if (small != src) small.recycle();
+            if (mine) src.recycle();
         }
         cached = out;
+        cachedKey = key;
         cachedAt = now;
         return out;
     }

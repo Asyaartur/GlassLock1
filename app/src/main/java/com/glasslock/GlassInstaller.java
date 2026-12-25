@@ -2,6 +2,7 @@ package com.glasslock;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,6 +53,7 @@ final class GlassInstaller {
     }
 
     private static void doInstallPin(final ViewGroup root) {
+        GlassConfig.refresh(root.getContext());
         StringBuilder sb = new StringBuilder("GlassLock: PIN view tree for " + root.getClass().getName() + "\n");
         dump(root, 0, sb);
         XposedBridge.log(sb.toString());
@@ -110,10 +112,10 @@ final class GlassInstaller {
         for (View r : rows) r.setVisibility(View.GONE);
         lca.addView(pad, firstIdx, lp);
 
-        // 6) hide the stock dots/entry; our keypad draws its own dots right above the keys
+        // 6) hide the stock dots/entry; the keypad draws its own dots in a strip above the keys
         if (entry != null) entry.setVisibility(View.INVISIBLE);
 
-        // 7) keep the keypad in sync with the real entry (or our own counter if the entry is unreadable)
+        // 7) keep the keypad in sync with the real entry (or our own counter if it is unreadable)
         pad.setTotal(st.pinLen);
         final int[] prev = {0};
         final Runnable poll = new Runnable() {
@@ -121,7 +123,7 @@ final class GlassInstaller {
                 int real = readLength(entry);
                 if (real > 0) st.entryReadable = true;
                 int n = st.entryReadable ? real : st.local;
-                // typed digits suddenly gone without us deleting them = wrong PIN
+                // typed digits suddenly gone (we only ever delete one at a time) = wrong PIN
                 if (prev[0] >= 4 && n == 0) pad.shake();
                 prev[0] = n;
                 pad.setLength(n);
@@ -150,6 +152,10 @@ final class GlassInstaller {
     }
 
     private static void sendKey(ViewGroup root, View entry, PinState st, int keyCode) {
+        if (keyCode == GlassKeypadView.KEY_SOS) {
+            sos(root);
+            return;
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             st.local = 0;
             cancel(root);
@@ -181,6 +187,36 @@ final class GlassInstaller {
             }
             scheduleReset(st, 600);
         }
+    }
+
+    /** Opens the emergency dialer: presses the stock Emergency call button, else starts the dialer. */
+    private static void sos(ViewGroup root) {
+        try {
+            View stock = findEmergency(root.getRootView());
+            if (stock != null && stock.performClick()) return;
+            Intent i = new Intent("com.android.phone.EmergencyDialer.DIAL");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            root.getContext().startActivity(i);
+        } catch (Throwable t) {
+            XposedBridge.log("GlassLock: SOS failed: " + t);
+        }
+    }
+
+    private static View findEmergency(View v) {
+        try {
+            if (v.getId() != View.NO_ID && v.isClickable()
+                    && v.getResources().getResourceEntryName(v.getId()).toLowerCase().contains("emergency")) {
+                return v;
+            }
+        } catch (Throwable ignored) { }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = findEmergency(g.getChildAt(i));
+                if (r != null) return r;
+            }
+        }
+        return null;
     }
 
     /** Goes back to the lockscreen (same as the system Back gesture). */
