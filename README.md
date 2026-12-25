@@ -1,4 +1,4 @@
-# Glass Lock 7.0 (LSPosed module + settings app)
+# Glass Lock 7.1 (LSPosed module + settings app)
 
 Liquid-glass PIN keypad for the lockscreen (scope: System UI).
 

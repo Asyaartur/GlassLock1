@@ -365,8 +365,12 @@ half4 main(float2 coord) {
             ex = soft(sx, maxE) * c.f("stretch");
             ey = soft(sy, maxE) * c.f("stretch");
         }
-        float left = cxk - r + Math.min(0f, ex), right = cxk + r + Math.max(0f, ex);
-        float top = cyk - r + Math.min(0f, ey), bottom = cyk + r + Math.max(0f, ey);
+        // grows toward the finger; the far side follows a little too (oval, like the iPhone reference)
+        final float back = 0.35f;
+        float left = cxk - r + (ex < 0f ? ex : -back * ex);
+        float right = cxk + r + (ex > 0f ? ex : -back * ex);
+        float top = cyk - r + (ey < 0f ? ey : -back * ey);
+        float bottom = cyk + r + (ey > 0f ? ey : -back * ey);
         float w = right - left, h = bottom - top;
         float rx = Math.min(1f, Math.abs(ex) / r), ry = Math.min(1f, Math.abs(ey) / r);
         float ws = w * (1f - 0.10f * ry), hs = h * (1f - 0.10f * rx); // keep the "volume"

@@ -23,7 +23,7 @@ final class GlassConfig {
         DEF.put("lensHeight", 0.16f);
         DEF.put("lensK", 1.73f);
         DEF.put("tint", 0.28f);
-        DEF.put("tintPress", 0.30f);
+        DEF.put("tintPress", 0.42f);
         DEF.put("gain", 0.92f);
         DEF.put("rim", 1.0f);
         DEF.put("edgeScale", 1.0f);
@@ -31,9 +31,9 @@ final class GlassConfig {
         DEF.put("softness", 400f);
         // keys
         DEF.put("keyScale", 0.80f);
-        DEF.put("pressGrow", 0.04f);
+        DEF.put("pressGrow", 0.16f);
         DEF.put("stretch", 1.0f);
-        DEF.put("stretchMax", 0.9f);
+        DEF.put("stretchMax", 0.75f);
         // dots
         DEF.put("dotRadius", 5.2f);
         DEF.put("dotStroke", 2.4f);
